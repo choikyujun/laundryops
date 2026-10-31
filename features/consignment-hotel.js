@@ -488,7 +488,8 @@
         const dpMap = (isConsignment && isHotelView) ? await _getDisplayPriceMap(inv.hotel_id, typeFilter) : {};
 
         const savedItemsMap = {};
-        (inv.invoice_items || []).forEach(it => { savedItemsMap[it.name] = Number(it.qty || 0); });
+        const savedPriceMap = {};
+        (inv.invoice_items || []).forEach(it => { savedItemsMap[it.name] = Number(it.qty || 0); savedPriceMap[it.name] = Number(it.price || 0); });
 
         let { data: priceList } = await window.mySupabase.from('hotel_item_prices')
             .select('name, price, display_price, unit, sort_order, category_name')
@@ -509,7 +510,8 @@
         const mergedItems = [];
         if (priceList && priceList.length > 0) {
             priceList.forEach(p => {
-                const base = Number(p.price || 0);
+                // [수정] 비위탁은 그 명세서에 저장된 단가(발행 당시)로 표시 — 과거 명세서가 현재 단가표로 바뀌어 보이던 버그 수정. 위탁은 기존 동작 유지.
+                const base = (!isConsignment && savedPriceMap[p.name] != null) ? savedPriceMap[p.name] : Number(p.price || 0);
                 const price = (isConsignment && isHotelView && dpMap[p.name] != null) ? dpMap[p.name] : base;
                 const consignPrice = (p.display_price != null) ? Number(p.display_price) : null;
                 mergedItems.push({ name: p.name, price, qty: savedItemsMap[p.name] || 0, category: p.category_name || '기타', consignPrice });
