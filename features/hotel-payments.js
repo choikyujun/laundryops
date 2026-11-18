@@ -197,9 +197,10 @@
             // 1) 거래처 + 위탁사 + 입금주체(주기/순서) + 입금 (병렬 4쿼리)
             const [hotelsRes, companiesRes, payersRes, payRes] = await Promise.all([
                 window.mySupabase.from('hotels')
-                    .select('id, name, is_consignment, consignment_company_id, contract_type, fixed_amount, created_at')
+                    .select('id, name, is_consignment, consignment_company_id, contract_type, fixed_amount, created_at, status, inactive_at')
                     .eq('factory_id', currentFactoryId)
-                    .neq('status', 'inactive')   // 운영중지(거래종료) 제외 — 기존 명세서 화면(app_v38.js:3089)과 동일
+                    // 운영중지(inactive) 포함: 중지 이전의 거래/미수금도 입금확인에 보여야 함.
+                    // 단, 그 달 거래·입금이 전혀 없는 '전원 inactive' 행은 아래(렌더 직전)에서 제거.
                     .order('name', { ascending: true }),
                 window.mySupabase.from('consignment_companies')
                     .select('id, name')
@@ -260,6 +261,11 @@
                     r.members.push(h);
                     r.labelKind = h.is_consignment ? 'unassigned' : 'direct';
                 }
+            });
+            // 행 단위 inactive 판정용: 행의 멤버가 '전원 inactive'인지. (active 멤버가 하나라도 있으면 정상 행)
+            rowMap.forEach(r => {
+                r._allInactive = (r.members || []).length > 0
+                    && r.members.every(h => h.status === 'inactive');
             });
 
             // 3) 각 행의 기간·집계상태·창(window) 산출
@@ -339,7 +345,11 @@
                     let s;
                     if (h.contract_type === 'fixed') {
                         const createdMonth = h.created_at ? String(h.created_at).substring(0, 7) : '2000-01';
-                        s = (ym >= createdMonth) ? Number(h.fixed_amount || 0) : 0;
+                        // 운영중지월부터 정액 미가산 — factory-expenses.js computeMonthlyRevenue와 동일한 경계.
+                        const inactiveMonth = h.inactive_at ? String(h.inactive_at).substring(0, 7) : null;
+                        // 예전 운영중지(status=inactive, inactive_at 없음)는 중지월을 알 수 없어 입금확인 청구 0 처리.
+                        const legacyInactive = h.status === 'inactive' && !h.inactive_at;
+                        s = (!legacyInactive && ym >= createdMonth && (inactiveMonth === null || ym < inactiveMonth)) ? Number(h.fixed_amount || 0) : 0;
                     } else {
                         s = Number(supplyByHotel[h.id] || 0);
                     }
@@ -349,6 +359,24 @@
                 row.billed = supplySum + Math.floor(supplySum * 0.1);
                 row.children = children;
             });
+
+            // 5-b) 운영중지 거래처 정리: 행 전체가 inactive이고, 그 달 청구액 0 + 입금이력 없음이면 숨김.
+            //      (거래/미수금/입금이 있는 달에는 남겨 중지 이전 내역을 보여준다.)
+            {
+                const keep = [];
+                rows.forEach(row => {
+                    const src = rowMap.get((row.payerType === 'company' ? 'c:' : 'h:') + row.payerId);
+                    const allInactive = !!(src && src._allInactive);
+                    if (!allInactive) { keep.push(row); return; }
+                    const billed = Number(row.billed || 0);
+                    const payInfo = row.payerType === 'company' ? paidByCompany[row.payerId] : paidByHotel[row.payerId];
+                    const hasPaid = !!payInfo && Number(payInfo.amount || 0) !== 0;
+                    // 청구액이 있거나(그 달 거래 있음) 입금이력이 있으면 유지, 둘 다 없으면 숨김.
+                    if (billed !== 0 || hasPaid) keep.push(row);
+                });
+                rows.length = 0;
+                Array.prototype.push.apply(rows, keep);
+            }
 
             // 6) 정렬: sort_order(태스크 7 드래그) 우선, 없으면 이름 가나다순(거래처 탭 기준)
             rows.sort((a, b) => {
