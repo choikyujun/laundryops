@@ -354,7 +354,7 @@
                         s = Number(supplyByHotel[h.id] || 0);
                     }
                     supplySum += s;
-                    children.push({ name: h.name, billed: s + Math.floor(s * 0.1) });
+                    children.push({ name: h.name, billed: s + Math.floor(s * 0.1), _status: h.status, _raw: s });
                 });
                 row.billed = supplySum + Math.floor(supplySum * 0.1);
                 row.children = children;
@@ -533,8 +533,10 @@
             // 자식(소속 호텔) 행 — 위탁사 행 펼침 시. 청구액만 참고 표시, 나머지 열 비움.
             if (isCompany && expanded) {
                 // 미확정 행은 row.children이 없음 → 멤버 이름만, 청구액 빈칸.
-                const kids = row.children || (row._members || []).map(h => ({ name: h.name, billed: null }));
+                const kids = row.children || (row._members || []).map(h => ({ name: h.name, billed: null, _status: h.status, _raw: 0 }));
                 kids.forEach(kid => {
+                    // 운영중지 멤버는 그 달 청구액이 0이면 펼침 목록에서 제외(거래 있던 달엔 _raw≠0이라 표시 유지).
+                    if (kid._status === 'inactive' && Number(kid._raw || 0) === 0) return;
                     const amt = kid.billed == null ? '' : won(kid.billed);
                     html += `<tr style="background:var(--surface-1,#fbfcfe);">
                         <td></td>
