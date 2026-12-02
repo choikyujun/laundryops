@@ -369,6 +369,41 @@
             .single();
         if (!hData || !hData.is_consignment) return;
 
+        // 위탁 + 정액제: 파트너 화면에서 금액·단가 전부 숨김. 단가는 공장 대표화면에서만.
+        if (hData.contract_type === 'fixed') {
+            const elc = document.getElementById('hotelContractInfo');
+            if (elc) elc.innerText = '정액제 (위탁)';
+            const elt = document.getElementById('hotelMonthlyTotal');
+            if (elt) elt.innerText = '-';
+
+            const sMonthF = document.getElementById('hotelInvoiceMonth')?.value || getTodayString().substring(0, 7);
+            const [fY, fM] = sMonthF.split('-').map(Number);
+            const fLast = new Date(fY, fM, 0).getDate();
+            const { data: invRawF } = await window.mySupabase
+                .from('invoices')
+                .select('id, date, staff_name')
+                .eq('hotel_id', currentHotelId)
+                .gte('date', sMonthF + '-01')
+                .lte('date', sMonthF + '-' + String(fLast).padStart(2, '0'))
+                .order('date', { ascending: false });
+            const invF = (invRawF || []).filter(inv => !(inv.staff_name && inv.staff_name.startsWith('관리자(차감)')));
+            const tbodyF = document.getElementById('hotelInvoiceList');
+            if (tbodyF) {
+                tbodyF.innerHTML = invF.map(inv => `<tr>
+                    <td>${inv.date}</td>
+                    <td style="text-align:right;">-</td>
+                    <td><span class="badge" style="background:var(--success)">입고완료</span></td>
+                    <td><button class="btn btn-neutral" style="padding:4px 8px; font-size:11px;" onclick="viewInvoiceDetail('${inv.id}')">보기</button></td>
+                </tr>`).join('');
+                if (!invF.length) tbodyF.innerHTML = `<tr><td colspan="4" style="padding:30px; color:gray;">${sMonthF} 입고 내역 없음</td></tr>`;
+            }
+            // 6개월 금액추이: 금액 노출 방지 위해 0 처리
+            const trendF = {};
+            for (let i = 5; i >= 0; i--) { const d = new Date(sMonthF + '-01'); d.setMonth(d.getMonth() - i); trendF[d.toISOString().substring(0, 7)] = 0; }
+            if (typeof window.updateHotelTrendChart === 'function') window.updateHotelTrendChart(trendF);
+            return; // display_price 환산 경로 건너뜀
+        }
+
         const isSpecial = hData.contract_type === 'special' || hData.hotel_type === 'special';
         const typeFilter = isSpecial ? 'special' : 'general';
         const dpMap = await _getDisplayPriceMap(currentHotelId, typeFilter);
@@ -484,6 +519,8 @@
         const typeFilter = isSpecial ? 'special' : 'general';
         const isConsignment = !!(inv.hotels && inv.hotels.is_consignment);
         const isHotelView = !!currentHotelId;
+        // 위탁 + 정액제 + 파트너뷰: 단가 전부 0 (금액 노출 차단). 단가는 공장 대표화면에서만.
+        const isFixedPartner = isConsignment && isHotelView && (inv.hotels.contract_type === 'fixed');
 
         const dpMap = (isConsignment && isHotelView) ? await _getDisplayPriceMap(inv.hotel_id, typeFilter) : {};
 
@@ -534,6 +571,8 @@
             });
         }
 
+        // 위탁 + 정액제 파트너뷰: 모든 품목 단가 0 → 단가·금액·합계 전부 0 표시.
+        if (isFixedPartner) mergedItems.forEach(it => { it.price = 0; });
         // [파트너 보호] 위탁 파트너(호텔) 뷰에서는 desync 품목의 공장단가를 숨긴다(렌탈 실거래가 노출 차단).
         // 단가·금액을 '-'로 표시하고 공급가 합계에서도 제외해 총액 역산 노출까지 막는다. 수량은 그대로 표시.
         const _hidePrice = (it) => isConsignment && isHotelView && it.isDesync;
