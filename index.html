@@ -594,6 +594,10 @@
                     <span style="font-size:12px;">~</span>
                     <input type="date" id="adminStatsEndDate" style="padding:8px; border-radius:6px; border:1px solid #cbd5e1; background:#f8fafc; font-size:13px; flex:1; min-width:130px; box-sizing:border-box;" onchange="loadAdminRecentInvoices()">
                 </div>
+                <label style="display:flex; align-items:center; gap:6px; font-size:13px; color:#334155; cursor:pointer;">
+                    <input type="checkbox" id="adminStatsIncludeInactive" style="width:15px; height:15px;" onchange="loadAdminRecentInvoices()">
+                    운영중지 거래처 포함
+                </label>
                 <div style="display:flex; gap:6px;">
                     <button class="btn btn-save" onclick="exportInvoicesToPDF()" style="background:var(--danger); flex:1; padding:10px; font-size:13px; border:none; border-radius:6px;"><svg class="icon" aria-hidden="true"><use href="#i-printer"/></svg> 인쇄</button>
                     <button class="btn btn-save" onclick="sendInvoicesToClient()" style="background:var(--primary); flex:1; padding:10px; font-size:13px; border:none; border-radius:6px;">월정산 리포트 발송</button>
@@ -1517,6 +1521,7 @@
   <script src="features/outbound-qty.js?v=20260911_7"></script>
   <script src="features/login-guide.js?v=20261010_3"></script>
   <script src="features/session-restore.js?v=20261205_3"></script>
+  <script src="features/admin-invoice-inactive-filter.js?v=20261205_1"></script>
   <script>
   (function(){
     function _syncHotelBoxes(){
