@@ -13,27 +13,67 @@
     return window._lastInvoiceData || [];
   }
 
+  function ensureActionStyle() {
+    if (document.getElementById('admin-inv-actions-style')) return;
+    var st = document.createElement('style');
+    st.id = 'admin-inv-actions-style';
+    st.textContent =
+      '#adminRecentInvoiceList .inv-actions{display:flex;flex-wrap:wrap;gap:3px;justify-content:center;align-items:center;}' +
+      '#adminRecentInvoiceList .inv-actions > .btn,#adminRecentInvoiceList .inv-actions > .inv-act-slot{' +
+        'flex:0 0 38px;width:38px;height:22px;padding:0 !important;margin:0 !important;font-size:11px !important;' +
+        'line-height:1 !important;border-radius:4px !important;box-sizing:border-box;' +
+        'display:inline-flex !important;align-items:center;justify-content:center;white-space:nowrap;}' +
+      '#adminRecentInvoiceList .inv-act-slot{visibility:hidden;}' +
+      '#adminRecentInvoiceList .inv-actions > .btn:hover{transform:none;}';
+    document.head.appendChild(st);
+  }
+
+  // 관리 칸을 4칸 고정(비교·보기·수정·삭제)으로 다시 배치. 없는 자리는 빈칸.
   function decorateRows() {
     var tbody = document.getElementById('adminRecentInvoiceList');
     if (!tbody) return;
+    ensureActionStyle();
     var byId = {};
     invData().forEach(function (inv) { byId[inv.id] = inv; });
-    tbody.querySelectorAll('button').forEach(function (btn) {
-      var m = (btn.getAttribute('onclick') || '').match(/deleteInvoice\('([^']+)'\)/);
-      if (!m) return;
-      var inv = byId[m[1]];
-      if (!inv) return;
-      if (inv.is_sent) { btn.remove(); return; }            // 발송완료: 삭제 버튼 제거
-      var prev = btn.previousElementSibling;
-      if (prev && prev.dataset && prev.dataset.adminEdit) return; // 이미 추가됨
-      var id = m[1];
-      var edit = document.createElement('button');
-      edit.className = 'btn btn-neutral';
-      edit.dataset.adminEdit = '1';
-      edit.style.cssText = 'padding:4px 8px; font-size:11px; margin-right:5px; background:#fef3c7; color:#92400e; border:1px solid #fcd34d;';
-      edit.textContent = '수정';
-      edit.onclick = function () { window.openAdminInvoiceEdit(id); };
-      btn.parentNode.insertBefore(edit, btn);
+
+    tbody.querySelectorAll('tr').forEach(function (tr) {
+      var td = tr.lastElementChild;
+      if (!td || td.dataset.actionsDone) return;
+      var btns = Array.prototype.slice.call(td.querySelectorAll('button'));
+      if (!btns.length) return;
+
+      var cmp = null, view = null, edit = null, del = null, invId = null;
+      btns.forEach(function (b) {
+        var oc = b.getAttribute('onclick') || '';
+        var mv = oc.match(/viewInvoiceDetail\('([^']+)'\)/);
+        var md = oc.match(/deleteInvoice\('([^']+)'\)/);
+        if (oc.indexOf('openObCompareModal') >= 0) cmp = b;
+        else if (mv) { view = b; invId = invId || mv[1]; }
+        else if (md) { del = b; invId = invId || md[1]; }
+        else if (b.dataset && b.dataset.adminEdit) edit = b;
+      });
+
+      var inv = invId ? byId[invId] : null;
+      if (inv && inv.is_sent) { del = null; edit = null; }          // 발송완료: 수정·삭제 없음
+      else if (inv && !edit) {                                        // 미발송: 수정 추가
+        var id = invId;
+        edit = document.createElement('button');
+        edit.className = 'btn btn-neutral';
+        edit.dataset.adminEdit = '1';
+        edit.style.cssText = 'background:#fef3c7; color:#92400e; border:1px solid #fcd34d;';
+        edit.textContent = '수정';
+        edit.onclick = function () { window.openAdminInvoiceEdit(id); };
+      }
+
+      var box = document.createElement('div');
+      box.className = 'inv-actions';
+      [cmp, view, edit, del].forEach(function (el) {
+        if (el) { box.appendChild(el); }
+        else { var s = document.createElement('span'); s.className = 'inv-act-slot'; box.appendChild(s); }
+      });
+      td.innerHTML = '';
+      td.appendChild(box);
+      td.dataset.actionsDone = '1';
     });
   }
 
