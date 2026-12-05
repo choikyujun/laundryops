@@ -40,6 +40,35 @@
         localStorage.setItem('currentFactoryId', data.id);
         ensureFactory(data.id);
         if (typeof window.loadGlobalNotice === 'function') window.loadGlobalNotice();
+
+        // [로그인과 동일] 요금제 만료일 체크 → 구독상태 자동 갱신 + 만료·임박 결제창
+        if (data.plan_expiry) {
+          const expiry = new Date(data.plan_expiry);
+          expiry.setHours(23, 59, 59, 999);
+          const today = new Date();
+          let newSubStatus = data.sub_status;
+          if (expiry < today) {
+            newSubStatus = 'expired';
+          } else if (expiry - today < 15 * 24 * 60 * 60 * 1000) {
+            newSubStatus = 'expiring';
+          } else {
+            if (data.sub_status !== 'trial') { newSubStatus = 'active'; }
+          }
+          if (newSubStatus !== data.sub_status) {
+            await window.mySupabase.from('factories').update({ sub_status: newSubStatus }).eq('id', data.id);
+            data.sub_status = newSubStatus;
+          }
+          if (data.sub_status === 'expired' || data.sub_status === 'expiring') {
+            if (data.sub_status !== 'trial') {
+              const msg = data.sub_status === 'expired' ? "요금제 기간이 만료되었습니다. 결제 후 계속 이용해 주세요." : "요금제 만료가 임박했습니다. 미리 결제해 주세요.";
+              const pmEl = document.getElementById('paymentMsg');
+              if (pmEl) pmEl.innerText = msg;
+              if (typeof openModal === 'function') openModal('paymentModal');
+              if (typeof window.loadAdminPayment === 'function') window.loadAdminPayment();
+            }
+          }
+        }
+
         showView('adminView', data.name + ' - 대표'); // showView가 loadAdminDashboard 호출
         return;
       }
