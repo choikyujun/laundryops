@@ -601,6 +601,7 @@
                     <input type="date" id="adminStatsEndDate" style="padding:8px; border-radius:6px; border:1px solid #cbd5e1; background:#f8fafc; font-size:13px; flex:1; min-width:130px; box-sizing:border-box;" onchange="loadAdminRecentInvoices()">
                 </div>
                 <div style="display:flex; gap:6px;">
+                    <button class="btn btn-save" onclick="window.openAdminInvoiceCreate()" style="background:var(--accent); flex:1; padding:10px; font-size:13px; border:none; border-radius:6px;">+ 새 명세서</button>
                     <button class="btn btn-save" onclick="exportInvoicesToPDF()" style="background:var(--danger); flex:1; padding:10px; font-size:13px; border:none; border-radius:6px;"><svg class="icon" aria-hidden="true"><use href="#i-printer"/></svg> 인쇄</button>
                     <button class="btn btn-save" onclick="sendInvoicesToClient()" style="background:var(--primary); flex:1; padding:10px; font-size:13px; border:none; border-radius:6px;">월정산 리포트 발송</button>
                 </div>
@@ -1533,7 +1534,7 @@
   <script src="features/admin-hotel-select-filter.js?v=20261205_1"></script>
   <script src="features/sent-cancel-unsend.js?v=20261205_2"></script>
   <script src="features/invoice-sent-lock.js?v=20261205_3"></script>
-  <script src="features/admin-invoice-edit.js?v=20261205_2"></script>
+  <script src="features/admin-invoice-edit.js?v=20261205_3"></script>
   <script>
   (function(){
     function _syncHotelBoxes(){

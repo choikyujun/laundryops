@@ -85,6 +85,11 @@
       if (ctx.next && ctx.next.parentNode === ctx.parent) ctx.parent.insertBefore(area, ctx.next);
       else ctx.parent.appendChild(area);
     }
+    // 새 명세서 작성 때 옮긴 거래처·날짜 선택칸 원위치
+    if (ctx.selBox && ctx.selParent) {
+      if (ctx.selNext && ctx.selNext.parentNode === ctx.selParent) ctx.selParent.insertBefore(ctx.selBox, ctx.selNext);
+      else ctx.selParent.appendChild(ctx.selBox);
+    }
     var sel = document.getElementById('staffHotelSelect');
     if (sel) {
       sel.value = '';
@@ -142,6 +147,38 @@
     restoreForm();
   };
 
+  // 대표가 새 명세서 작성: 거래처·날짜 선택칸 + 작성 폼을 모달로 옮겨 현장직원 흐름 그대로 사용
+  window.openAdminInvoiceCreate = async function () {
+    try {
+      if (ctx) restoreForm();
+      var area = document.getElementById('invoiceFormArea');
+      var host = document.getElementById('adminInvoiceEditHost');
+      var sel = document.getElementById('staffHotelSelect');
+      var dateEl = document.getElementById('invoiceDate');
+      if (!area || !host || !sel || !dateEl) { alert('작성 폼을 찾을 수 없습니다.'); return; }
+      var selBox = sel.parentNode; // #staffHotelSelect · #invoiceDate 를 감싼 div
+
+      ctx = { mode: 'create', invId: null, staffName: null,
+              parent: area.parentNode, next: area.nextSibling, tempOpt: null,
+              selBox: selBox, selParent: selBox.parentNode, selNext: selBox.nextSibling };
+
+      if (typeof window.loadStaffHotelSelect === 'function') await window.loadStaffHotelSelect(); // 운영중 거래처
+      sel.value = '';
+      dateEl.value = (typeof getTodayString === 'function') ? getTodayString() : new Date().toISOString().slice(0, 10);
+      area.style.display = 'none'; // 거래처를 고르면 openInvoiceModal(onchange)이 폼을 연다
+
+      host.appendChild(selBox);
+      host.appendChild(area);
+      var title = document.getElementById('adminInvoiceEditTitle');
+      if (title) title.textContent = '새 명세서 작성';
+      openModal('adminInvoiceEditModal');
+    } catch (e) {
+      console.warn('[admin-invoice-edit] 새 명세서 열기 실패', e);
+      alert('작성 화면을 여는 중 오류가 발생했습니다.');
+      window.closeAdminInvoiceEdit();
+    }
+  };
+
   function install() {
     // 1) 목록 행 꾸미기
     if (typeof window.renderAdminInvoicePage === 'function' && !window.renderAdminInvoicePage._adminEditPatched) {
@@ -172,7 +209,18 @@
       window.saveAndPrintInvoice = async function () {
         if (!ctx) return _s.apply(this, arguments); // 현장직원 저장은 그대로
         var prevName = (typeof currentStaffName !== 'undefined') ? currentStaffName : null;
-        try { if (ctx.staffName) currentStaffName = ctx.staffName; } catch (e) {}
+        // 작성자: 그 거래처·날짜에 기존 명세서(차감 제외)가 있으면 원래 작성자, 없으면 '대표'
+        var author = null;
+        try {
+          var aH = (document.getElementById('staffHotelSelect') || {}).value;
+          var aD = (document.getElementById('invoiceDate') || {}).value;
+          if (aH && aD) {
+            var aq = await window.mySupabase.from('invoices').select('staff_name').eq('hotel_id', aH).eq('date', aD);
+            var ex = (aq.data || []).filter(function (r) { return !(r.staff_name && r.staff_name.indexOf('관리자(차감)') === 0); });
+            author = ex.length ? (ex[0].staff_name || null) : '대표';
+          }
+        } catch (e) { author = ctx.staffName || null; }
+        try { if (author) currentStaffName = author; } catch (e) {}
         var out;
         try { out = await _s.apply(this, arguments); }
         finally { try { currentStaffName = prevName; } catch (e) {} }
