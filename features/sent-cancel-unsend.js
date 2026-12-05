@@ -1,5 +1,6 @@
 // [2026-12-05] 발송취소(deleteSentLog) 시 그 발송에 묶였던 명세서를 미발송(is_sent=false)으로 되돌린다.
-// 발송(confirmSendInvoice)은 factory_id + hotel_id + date∈[sDate,eDate] 로 is_sent=true · report_period 를 박았다 → 같은 기준으로 되돌린다.
+// 발송(confirmSendInvoice)은 factory_id + hotel_id + date∈[sDate,eDate] 로 is_sent=true 를 박았다 → 같은 기준으로 is_sent=false 로 되돌린다.
+// (invoices 에 report_period 컬럼은 없다 — 넣으면 UPDATE 전체가 실패한다)
 // ★ 되돌리지 않는 것 (둘 다 '아직 유효한 발송'에 묶인 명세서를 수정 가능 상태로 만들지 않기 위해)
 //   · 같은 거래처의 **남아 있는 다른 발송** 기간에 드는 날짜의 명세서
 //   · 월말 차감 명세서(staff_name '관리자(차감)_<sent_log_id>') — 다른 발송에 딸린 것
@@ -56,7 +57,7 @@
 
       for (let i = 0; i < ids.length; i += 200) {
         const { error } = await window.mySupabase.from('invoices')
-          .update({ is_sent: false, report_period: null })
+          .update({ is_sent: false })
           .in('id', ids.slice(i, i + 200));
         if (error) { console.warn('[sent-cancel-unsend] 되돌리기 실패', error); return; }
       }
