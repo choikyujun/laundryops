@@ -6,7 +6,20 @@
 //   잠금이 맨 마지막에 적용되게 한다.
 // 롤백: index.html 의 이 파일 <script> 줄을 제거.
 (function () {
-  function applyLock(locked) {
+  // 그 거래처의 발송기록 중 date 를 포함하는 기간을 찾는다. 없으면 null.
+  async function findSentPeriod(hId, date) {
+    const { data, error } = await window.mySupabase
+      .from('sent_logs').select('id, period').eq('hotel_id', hId);
+    if (error) throw error;
+    for (const s of (data || [])) {
+      const p = String(s.period || '').split('~').map(x => x.trim());
+      if (p.length === 2 && p[0] && p[1] && date >= p[0] && date <= p[1]) return { s: p[0], e: p[1] };
+    }
+    return null;
+  }
+  window._findSentPeriod = findSentPeriod;
+
+  function applyLock(locked, msg) {
     // 수량 입력
     document.querySelectorAll('#staffInvoiceBody .qty-input').forEach(inp => {
       inp.disabled = locked;
@@ -23,7 +36,7 @@
         badge.style.display = 'block';
         badge.style.background = '#fee2e2';
         badge.style.color = '#b91c1c';
-        badge.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg> 발송완료 — 수정할 수 없습니다';
+        badge.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-lock"/></svg> ' + (msg || '발송완료 — 수정할 수 없습니다');
       } else {
         // 미발송: 색/문구를 원래 '수정 모드'로 복구(배지 표시 여부는 원본이 결정)
         badge.style.background = '#fef3c7';
@@ -51,15 +64,42 @@
           .from('invoices').select('id, is_sent, staff_name').eq('hotel_id', hId).eq('date', date);
         if (qErr) throw qErr;
         const normal = (rows || []).filter(r => !(r.staff_name && r.staff_name.startsWith('관리자(차감)')));
-        const locked = normal.some(r => r.is_sent);
-        console.info('[invoice-sent-lock]', { hId, date, rows: (rows || []).length, normal: normal.length, locked });
-        applyLock(locked);
+        const sentInv = normal.some(r => r.is_sent);
+        const period = sentInv ? null : await findSentPeriod(hId, date);
+        const locked = sentInv || !!period;
+        const msg = sentInv ? null
+          : (period ? '이미 발송된 기간(' + period.s + ' ~ ' + period.e + ')입니다 — 대표에게 발송취소를 요청한 뒤 작성하세요' : null);
+        console.info('[invoice-sent-lock]', { hId, date, rows: (rows || []).length, normal: normal.length, sentInv, period, locked });
+        applyLock(locked, msg);
       } catch (e) {
         console.warn('[invoice-sent-lock] 확인 실패', e);
       }
       return result;
     };
     window.openInvoiceModal._sentLockPatched = true;
+
+    // 저장 단계 이중 확인: 발송된 기간 안의 날짜면 저장 중단
+    // (outbound-qty.js 도 DOMContentLoaded 에서 감싸지만 이 파일이 뒤에 로드되므로 이 확인이 바깥에서 먼저 돈다)
+    const _origSave = window.saveAndPrintInvoice;
+    if (typeof _origSave === 'function' && !_origSave._sentPeriodGuard) {
+      window.saveAndPrintInvoice = async function () {
+        try {
+          const hId = (document.getElementById('staffHotelSelect') || {}).value;
+          const date = (document.getElementById('invoiceDate') || {}).value;
+          if (hId && date) {
+            const period = await findSentPeriod(hId, date);
+            if (period) {
+              alert('이미 발송된 기간(' + period.s + ' ~ ' + period.e + ')의 날짜입니다.\n대표에게 발송취소를 요청한 뒤 작성하세요.');
+              return;
+            }
+          }
+        } catch (e) {
+          console.warn('[invoice-sent-lock] 저장 전 기간 확인 실패', e);
+        }
+        return _origSave.apply(this, arguments);
+      };
+      window.saveAndPrintInvoice._sentPeriodGuard = true;
+    }
   }
 
   if (document.readyState === 'loading') {
