@@ -46,9 +46,13 @@
         // 폼이 안 열렸으면(거래처/날짜 미선택) 아무것도 안 함
         if (!hId || !date || !formArea || formArea.style.display === 'none') return result;
 
-        const { data } = await window.mySupabase
-          .from('invoices').select('is_sent').eq('hotel_id', hId).eq('date', date).maybeSingle();
-        const locked = !!(data && data.is_sent);
+        // 같은 날짜에 월말 차감 명세서가 함께 있을 수 있어 maybeSingle 대신 목록 조회 후 차감 제외
+        const { data: rows, error: qErr } = await window.mySupabase
+          .from('invoices').select('id, is_sent, staff_name').eq('hotel_id', hId).eq('date', date);
+        if (qErr) throw qErr;
+        const normal = (rows || []).filter(r => !(r.staff_name && r.staff_name.startsWith('관리자(차감)')));
+        const locked = normal.some(r => r.is_sent);
+        console.info('[invoice-sent-lock]', { hId, date, rows: (rows || []).length, normal: normal.length, locked });
         applyLock(locked);
       } catch (e) {
         console.warn('[invoice-sent-lock] 확인 실패', e);
