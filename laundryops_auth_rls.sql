@@ -180,15 +180,23 @@ alter table public.sent_logs enable row level security;
 drop policy if exists slog_rw on public.sent_logs;
 drop policy if exists slog_hotel_read on public.sent_logs;
 drop policy if exists slog_hotel_confirm on public.sent_logs;
-create policy slog_rw on public.sent_logs for all to authenticated
-  using (
-    (select public.jwt_role())='superadmin'
-    or ((select public.jwt_role()) in ('factory','staff') and factory_id = (select public.jwt_factory()))
+drop policy if exists slog_staff_read on public.sent_logs;
+-- [2026-12-05] 운영 DB 에 SQL 편집기로 직접 적용한 내용을 기록(현장직원 ALL → 읽기 전용)
+-- slog_rw: 슈퍼어드민 + 대표만 읽기·쓰기
+CREATE POLICY slog_rw ON public.sent_logs
+  FOR ALL TO authenticated
+  USING (
+    ((SELECT jwt_role()) = 'superadmin')
+    OR (((SELECT jwt_role()) = 'factory') AND (factory_id = (SELECT jwt_factory())))
   )
-  with check (
-    (select public.jwt_role())='superadmin'
-    or ((select public.jwt_role()) in ('factory','staff') and factory_id = (select public.jwt_factory()))
+  WITH CHECK (
+    ((SELECT jwt_role()) = 'superadmin')
+    OR (((SELECT jwt_role()) = 'factory') AND (factory_id = (SELECT jwt_factory())))
   );
+-- slog_staff_read: 현장직원은 자기 공장 발송기록 읽기만 (발송기간 잠금용)
+CREATE POLICY slog_staff_read ON public.sent_logs
+  FOR SELECT TO authenticated
+  USING (((SELECT jwt_role()) = 'staff') AND (factory_id = (SELECT jwt_factory())));
 create policy slog_hotel_read on public.sent_logs for select to authenticated
   using ( (select public.jwt_role())='hotel' and hotel_id = (select public.jwt_hotel()) );
 create policy slog_hotel_confirm on public.sent_logs for update to authenticated
