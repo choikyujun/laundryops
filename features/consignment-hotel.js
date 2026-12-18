@@ -356,23 +356,49 @@
         return map;
     }
 
+    // ── [2026-12-18] 파트너 가격 숨김(hotels.hide_price) 판정 — partner-price-hide.js 의 공통 함수 사용 ──
+    function _isPriceHidden(hotel) {
+        return typeof window.isPartnerPriceHidden === 'function' && window.isPartnerPriceHidden(hotel);
+    }
+    // 원본 대시보드가 금액을 먼저 그렸다가 덮어쓰는 사이 금액이 잠깐 보이지 않도록 가려 둘 요소
+    const _DASH_MASK_IDS = ['hotelMonthlyTotal', 'hotelContractInfo', 'hotelInvoiceList', 'hotelTrendBarChart'];
+    function _setDashMask(on) {
+        _DASH_MASK_IDS.forEach(id => { const e = document.getElementById(id); if (e) e.style.visibility = on ? 'hidden' : ''; });
+    }
+
     // ── loadHotelDashboard: B1(카드) + B2(입고현황) 위탁 display_price 환산 ─
     const _origLoadHotelDashboard = window.loadHotelDashboard;
     window.loadHotelDashboard = async function () {
-        await _origLoadHotelDashboard();
+        let maskFirst = false;
+        if (currentHotelId) {
+            const { data: hp } = await window.mySupabase
+                .from('hotels').select('hide_price').eq('id', currentHotelId).maybeSingle();
+            maskFirst = _isPriceHidden(hp);
+        }
+        if (maskFirst) _setDashMask(true);
+        try {
+            await _origLoadHotelDashboard();
+            await _consignDashboardAfter();
+        } finally {
+            if (maskFirst) _setDashMask(false);
+        }
+    };
+
+    async function _consignDashboardAfter() {
         if (!currentHotelId) return;
 
         const { data: hData } = await window.mySupabase
             .from('hotels')
-            .select('is_consignment, contract_type, hotel_type')
+            .select('is_consignment, contract_type, hotel_type, hide_price')
             .eq('id', currentHotelId)
             .single();
-        if (!hData || !hData.is_consignment) return;
+        if (!hData) return;
 
-        // 위탁 + 정액제: 파트너 화면에서 금액·단가 전부 숨김. 단가는 공장 대표화면에서만.
-        if (hData.contract_type === 'fixed') {
+        // 가격 숨김(hide_price) 거래처: 파트너 화면에서 금액·단가 전부 숨김. 단가는 공장 대표화면에서만.
+        // (기존: 위탁 + 정액제 자동 숨김 → 2026-12-18 거래처별 옵션으로 교체)
+        if (_isPriceHidden(hData)) {
             const elc = document.getElementById('hotelContractInfo');
-            if (elc) elc.innerText = '정액제 (위탁)';
+            if (elc) elc.innerText = (hData.contract_type === 'fixed' ? '정액제' : '단가제') + (hData.is_consignment ? ' (위탁)' : '');
             const elt = document.getElementById('hotelMonthlyTotal');
             if (elt) elt.innerText = '-';
 
@@ -403,6 +429,7 @@
             if (typeof window.updateHotelTrendChart === 'function') window.updateHotelTrendChart(trendF);
             return; // display_price 환산 경로 건너뜀
         }
+        if (!hData.is_consignment) return;
 
         const isSpecial = hData.contract_type === 'special' || hData.hotel_type === 'special';
         const typeFilter = isSpecial ? 'special' : 'general';
@@ -505,12 +532,12 @@
             newTrend[tm] = Math.round(tmTotal);
         }
         window.updateHotelTrendChart(newTrend);
-    };
+    }
 
     // ── viewInvoiceDetail: B6 위탁+파트너뷰일 때 display_price 환산 ─────
     window.viewInvoiceDetail = async function (id) {
         const { data: inv, error } = await window.mySupabase.from('invoices')
-            .select('*, hotels(name, contract_type, hotel_type, is_consignment), invoice_items(name, qty, price, unit)')
+            .select('*, hotels(name, contract_type, hotel_type, is_consignment, hide_price), invoice_items(name, qty, price, unit)')
             .eq('id', id)
             .single();
         if (error || !inv) { alert('데이터를 찾을 수 없습니다.'); return; }
@@ -519,8 +546,9 @@
         const typeFilter = isSpecial ? 'special' : 'general';
         const isConsignment = !!(inv.hotels && inv.hotels.is_consignment);
         const isHotelView = !!currentHotelId;
-        // 위탁 + 정액제 + 파트너뷰: 단가 전부 0 (금액 노출 차단). 단가는 공장 대표화면에서만.
-        const isFixedPartner = isConsignment && isHotelView && (inv.hotels.contract_type === 'fixed');
+        // 가격 숨김(hide_price) + 파트너뷰: 단가·금액·공급가 전부 '-' (금액 노출 차단). 단가는 공장 대표화면에서만.
+        // (기존: 위탁 + 정액제 자동 숨김 → 2026-12-18 거래처별 옵션으로 교체)
+        const isPriceHiddenPartner = _isPriceHidden(inv.hotels);
 
         const dpMap = (isConsignment && isHotelView) ? await _getDisplayPriceMap(inv.hotel_id, typeFilter) : {};
 
@@ -571,12 +599,12 @@
             });
         }
 
-        // 위탁 + 정액제 파트너뷰: 모든 품목 단가 0 → 단가·금액·합계 전부 0 표시.
-        if (isFixedPartner) mergedItems.forEach(it => { it.price = 0; });
         // [파트너 보호] 위탁 파트너(호텔) 뷰에서는 desync 품목의 공장단가를 숨긴다(렌탈 실거래가 노출 차단).
         // 단가·금액을 '-'로 표시하고 공급가 합계에서도 제외해 총액 역산 노출까지 막는다. 수량은 그대로 표시.
-        const _hidePrice = (it) => isConsignment && isHotelView && it.isDesync;
+        // 가격 숨김 파트너는 모든 품목의 단가·금액을 '-'로.
+        const _hidePrice = (it) => isPriceHiddenPartner || (isConsignment && isHotelView && it.isDesync);
         const supplyPrice = mergedItems.reduce((s, it) => s + (_hidePrice(it) ? 0 : it.price * it.qty), 0);
+        const supplyText = isPriceHiddenPartner ? '-' : '₩ ' + supplyPrice.toLocaleString();
         // [작업4] 대표(admin) 화면 전용 참고 열: 위탁단가(display_price). isHotelView(파트너)면 항상 false
         const showConsign = isConsignment && !isHotelView && mergedItems.some(it => it.consignPrice != null);
         const grayBg = !isHotelView ? ' background:#f1f5f9;' : '';
@@ -584,7 +612,8 @@
 
         // [VAT] 인쇄하기(VAT포함) 버튼용 금액 박제 — 최종 합계 기준 1회(Math.floor), 항목별 아님
         const _vat = Math.floor(supplyPrice * 0.1);
-        _viewInvoiceVat = { supplyPrice, vat: _vat, totalWithVat: supplyPrice + _vat, isSpecial, labelColspan: showConsign ? 4 : 3 };
+        _viewInvoiceVat = isPriceHiddenPartner ? null
+            : { supplyPrice, vat: _vat, totalWithVat: supplyPrice + _vat, isSpecial, labelColspan: showConsign ? 4 : 3 };
 
         let reportHtml = '';
 
@@ -628,7 +657,7 @@
                     ${categoriesHtml}
                 </div>
                 <div id="invDetailVatSpecialBox" style="margin-top:10px; padding:10px; border:2px solid #000; text-align:right; font-weight:700; font-size:13px; border-radius:8px;">
-                    공급가: ₩ ${supplyPrice.toLocaleString()}
+                    공급가: ${supplyText}
                 </div>`;
         } else {
             reportHtml = `
@@ -658,7 +687,7 @@
                     <tfoot id="invDetailVatFoot">
                         <tr style="font-weight:700; background:#e2e8f0;">
                             <td colspan="${showConsign ? 4 : 3}" style="padding:4px; border:1px solid #cbd5e1; text-align:right;">공급가</td>
-                            <td style="padding:4px; border:1px solid #cbd5e1; text-align:right;">₩ ${supplyPrice.toLocaleString()}</td>
+                            <td style="padding:4px; border:1px solid #cbd5e1; text-align:right;">${supplyText}</td>
                         </tr>
                     </tfoot>
                 </table>
@@ -668,7 +697,7 @@
         reportHtml += `
         <div style="text-align:center; margin-top:10px;">
             <button class="btn btn-neutral" onclick="printInvoiceDetail()" style="padding:10px 30px;"><svg class="icon" aria-hidden="true"><use href="#i-printer"/></svg> 영수증 인쇄</button>
-            <button class="btn btn-neutral" onclick="printInvoiceDetailVat()" style="padding:10px 30px; margin-left:8px;"><svg class="icon" aria-hidden="true"><use href="#i-printer"/></svg> 인쇄하기(VAT포함)</button>
+            ${isPriceHiddenPartner ? '' : `<button class="btn btn-neutral" onclick="printInvoiceDetailVat()" style="padding:10px 30px; margin-left:8px;"><svg class="icon" aria-hidden="true"><use href="#i-printer"/></svg> 인쇄하기(VAT포함)</button>`}
         </div>`;
 
         document.getElementById('invoiceDetailArea').innerHTML = reportHtml;
@@ -810,12 +839,17 @@
     // ── B4 display: 수신함 목록 + 페이징 (display_total_amount 표시) ────
     let _cphReceivedData = null;
     let _cphReceivedPage = 1;
+    let _cphReceivedHidePrice = false; // 가격 숨김 거래처면 금액 열 '-'
     const _CPH_PAGE_SIZE = 10;
 
     window.loadHotelReceivedInvoicesList = async function () {
         const tbody = document.getElementById('hotelReceivedInvoicesList');
         if (!tbody) return;
         tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;">불러오는 중...</td></tr>';
+
+        const { data: hpRow } = await window.mySupabase
+            .from('hotels').select('hide_price').eq('id', currentHotelId).maybeSingle();
+        _cphReceivedHidePrice = _isPriceHidden(hpRow);
 
         const { data: logs, error } = await window.mySupabase
             .from('sent_logs')
@@ -858,7 +892,7 @@
                 : `<span class="badge" style="background:var(--danger); color:white; padding:2px 8px; border-radius:4px;"><svg class="icon icon-dot" aria-hidden="true"><use href="#i-dot-red"/></svg> 수신완료</span>`;
             tbody.innerHTML += `<tr>
                 <td style="text-align:left;">${displayPeriod}</td>
-                <td style="text-align:right;">${Number(amt || 0).toLocaleString()}원</td>
+                <td style="text-align:right;">${_cphReceivedHidePrice ? '-' : Number(amt || 0).toLocaleString() + '원'}</td>
                 <td style="text-align:center;">${statusBadge}</td>
                 <td style="text-align:center; white-space:nowrap;">
                     <button class="btn btn-neutral" style="padding:4px 8px; font-size:11px; background:var(--primary); color:white; border:1px solid var(--primary); border-radius:4px; height:auto; display:inline-block;" onclick="viewHotelSentLogDetail('${log.id}')">상세</button>
@@ -922,7 +956,9 @@
         }
         const { data: h } = await window.mySupabase.from('hotels').select('*').eq('id', hotelId).single();
         if (!h) { alert('거래처 정보가 없습니다.'); return; }
-        if (!h.is_consignment) {
+        // 가격 숨김 거래처는 직영이라도 이 경로로 그려 단가·금액·합계를 뺀다(수량 표는 동일).
+        const hideP = _isPriceHidden(h);
+        if (!h.is_consignment && !hideP) {
             return _origViewSentDetail.apply(this, arguments);
         }
 
@@ -1041,18 +1077,18 @@
                     <table style="width:100%; font-size:10px; border-collapse:collapse; line-height:1.1;">
                         <thead><tr style="background:#f8fafc;">
                             <th style="border:1px solid #cbd5e1; padding:2px 3px;">품목</th>
-                            <th style="border:1px solid #cbd5e1; padding:2px 3px;">단가</th>
+                            ${hideP ? '' : '<th style="border:1px solid #cbd5e1; padding:2px 3px;">단가</th>'}
                             <th style="border:1px solid #cbd5e1; padding:2px 3px;">수량(합계)</th>
                             ${globalHasDeduction ? `<th style="border:1px solid #cbd5e1; padding:2px 3px; color:#dc2626;">차감</th>` : ''}
-                            <th style="border:1px solid #cbd5e1; padding:2px 3px;">금액</th>
+                            ${hideP ? '' : '<th style="border:1px solid #cbd5e1; padding:2px 3px;">금액</th>'}
                         </tr></thead>
                         <tbody>
                             ${grouped[cat].map(it => `<tr>
                                 <td style="border:1px solid #cbd5e1; padding:1px 3px;">${it.name}</td>
-                                <td style="border:1px solid #cbd5e1; padding:1px 3px; text-align:right;">${Number(it.price).toLocaleString()}</td>
+                                ${hideP ? '' : `<td style="border:1px solid #cbd5e1; padding:1px 3px; text-align:right;">${Number(it.price).toLocaleString()}</td>`}
                                 <td style="border:1px solid #cbd5e1; padding:1px 3px; text-align:right;">${it.posQty}</td>
                                 ${globalHasDeduction ? `<td style="border:1px solid #cbd5e1; padding:1px 3px; text-align:right; color:#dc2626; font-weight:bold;">${it.negQty < 0 ? it.negQty : '0'}</td>` : ''}
-                                <td style="border:1px solid #cbd5e1; padding:1px 3px; text-align:right;">₩ ${(it.netQty * it.price).toLocaleString()}</td>
+                                ${hideP ? '' : `<td style="border:1px solid #cbd5e1; padding:1px 3px; text-align:right;">₩ ${(it.netQty * it.price).toLocaleString()}</td>`}
                             </tr>`).join('')}
                         </tbody>
                     </table>
@@ -1066,10 +1102,10 @@
                     <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:5px; align-items:start;">
                         ${categoriesHtml}
                     </div>
-                    <div style="margin-top:8px; padding:8px 12px; border:2px solid #005b9f; font-weight:700; font-size:13px; border-radius:6px; background:#eff6ff; display:flex; justify-content:space-between; align-items:center;">
+                    ${hideP ? '' : `<div style="margin-top:8px; padding:8px 12px; border:2px solid #005b9f; font-weight:700; font-size:13px; border-radius:6px; background:#eff6ff; display:flex; justify-content:space-between; align-items:center;">
                         <span style="font-size:12px;">공급가: ₩ ${supplyPrice.toLocaleString()} + VAT: ₩ ${vat.toLocaleString()}</span>
                         <span>총합계: ₩ ${totalAmount.toLocaleString()}</span>
-                    </div>
+                    </div>`}
                 </div>`;
         } else {
             reportHtml = `
@@ -1111,7 +1147,7 @@
                                 return `<td style="padding: 2px 3px; border: 1px solid #cbd5e1; text-align: center;">${posQty + negQty}</td>`;
                             }).join('')}
                         </tr>
-                        <tr style="background: #f1f5f9; font-weight: 700;">
+                        ${hideP ? '' : `<tr style="background: #f1f5f9; font-weight: 700;">
                             <td style="padding: 2px 3px; border: 1px solid #cbd5e1; text-align: center;">단가</td>
                             ${itemNames.map(name => `<td style="padding: 2px 3px; border: 1px solid #cbd5e1; text-align: center;">${Number(itemInfoMap[name].price).toLocaleString()}</td>`).join('')}
                         </tr>
@@ -1123,14 +1159,14 @@
                                 const netQty = posQty + negQty;
                                 return `<td style="padding: 2px 3px; border: 1px solid #cbd5e1; text-align: center;">₩ ${(netQty * itemInfoMap[name].price).toLocaleString()}</td>`;
                             }).join('')}
-                        </tr>
+                        </tr>`}
                     </tfoot>
                 </table>
                 </div>
-                <div style="margin-top:8px; padding:8px 12px; border:2px solid #005b9f; font-weight:700; font-size:13px; border-radius:6px; background:#eff6ff; display:flex; justify-content:space-between; align-items:center;">
+                ${hideP ? '' : `<div style="margin-top:8px; padding:8px 12px; border:2px solid #005b9f; font-weight:700; font-size:13px; border-radius:6px; background:#eff6ff; display:flex; justify-content:space-between; align-items:center;">
                     <span style="font-size:12px;">공급가: ₩ ${supplyPrice.toLocaleString()} + VAT: ₩ ${vat.toLocaleString()}</span>
                     <span>총합계: ₩ ${totalAmount.toLocaleString()}</span>
-                </div>
+                </div>`}
                 </div>`;
         }
 

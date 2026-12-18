@@ -243,6 +243,9 @@
       supplyPrice = Math.round(_newSupply);
     }
 
+    // ── [2026-12-18] 가격 숨김(hide_price) 파트너: 단가·금액은 '-', 단가/항목합계 행과 합계 행은 뺀다(수량만) ──
+    const _hideP = typeof window.isPartnerPriceHidden === 'function' && window.isPartnerPriceHidden(h);
+
     const allDates = [];
     for (let d = new Date(sDate); d <= new Date(eDate); d.setDate(d.getDate() + 1)) {
       allDates.push(d.toISOString().split('T')[0]);
@@ -334,9 +337,11 @@
 
         // 품목 행
         grouped[cat].forEach(function (it) {
+          const _pr  = _hideP ? '-' : it.price;
+          const _amt = _hideP ? '-' : it.price * it.netQty;
           const vals = globalHasDeduction
-            ? [it.name, it.price, it.posQty, it.negQty !== 0 ? it.negQty : 0, it.price * it.netQty]
-            : [it.name, it.price, it.posQty, it.price * it.netQty];
+            ? [it.name, _pr, it.posQty, it.negQty !== 0 ? it.negQty : 0, _amt]
+            : [it.name, _pr, it.posQty, _amt];
 
           vals.forEach(function (v, i) {
             const c    = ws.getCell(rowNum, CS + i);
@@ -364,7 +369,7 @@
         rowNum++; // 카테고리 간 빈 행
       });
 
-      addTotalRow(ws, rowNum, CS, LAST, supplyPrice, vat, totalAmt);
+      if (!_hideP) addTotalRow(ws, rowNum, CS, LAST, supplyPrice, vat, totalAmt);
       lastRow = rowNum;
 
 
@@ -471,6 +476,7 @@
       });
       r++;
 
+      if (!_hideP) {
       // 단가 행 (흐림 글씨, ₩ 표기)
       const prLabel    = ws.getCell(r, CS);
       prLabel.value    = '단가';
@@ -514,6 +520,7 @@
       r++;
 
       addTotalRow(ws, r, CS, LAST, supplyPrice, vat, totalAmt);
+      } // !_hideP
       lastRow = r;
 
     }
