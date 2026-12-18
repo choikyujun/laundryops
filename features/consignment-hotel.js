@@ -366,6 +366,16 @@
         _DASH_MASK_IDS.forEach(id => { const e = document.getElementById(id); if (e) e.style.visibility = on ? 'hidden' : ''; });
     }
 
+    // [2026-12-18] 가격 숨김 거래처: '월별 이용 금액 추이' 제목 + 차트 영역째 숨김(품목 비중 차트는 그대로).
+    // 같은 화면 객체를 재사용하므로 숨김이 아닐 때는 반드시 되돌린다. (index.html 에 같은 id 캔버스가 두 곳 있어 모두 처리)
+    function _setTrendHidden(hide) {
+        document.querySelectorAll('[id="hotelTrendBarChart"]').forEach(cv => {
+            cv.style.display = hide ? 'none' : '';
+            const title = cv.previousElementSibling; // 바로 위 제목 줄
+            if (title && /월별 이용 금액 추이/.test(title.textContent || '')) title.style.display = hide ? 'none' : '';
+        });
+    }
+
     // ── loadHotelDashboard: B1(카드) + B2(입고현황) 위탁 display_price 환산 ─
     const _origLoadHotelDashboard = window.loadHotelDashboard;
     window.loadHotelDashboard = async function () {
@@ -393,6 +403,7 @@
             .eq('id', currentHotelId)
             .single();
         if (!hData) return;
+        _setTrendHidden(_isPriceHidden(hData));
 
         // 가격 숨김(hide_price) 거래처: 파트너 화면에서 금액·단가 전부 숨김. 단가는 공장 대표화면에서만.
         // (기존: 위탁 + 정액제 자동 숨김 → 2026-12-18 거래처별 옵션으로 교체)
