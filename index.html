@@ -1237,9 +1237,26 @@
                 </div>
             </div>
             <div class="form-group" style="grid-column: span 2;">
-                <label style="display:flex; align-items:center; gap:7px; font-size:13px; font-weight:600; cursor:pointer;">
-                    <input type="checkbox" id="h_hidePrice" style="width:16px;height:16px;accent-color:var(--primary);">
-                    거래처 파트너 화면에서 가격 숨김 (수량만 표시)
+                <style>
+                  .hp-switch{display:flex;align-items:center;gap:10px;cursor:pointer;font-size:13px;font-weight:600;user-select:none;}
+                  .hp-switch input{position:absolute;opacity:0;width:0;height:0;}
+                  .hp-switch .hp-track{position:relative;flex-shrink:0;width:40px;height:22px;border-radius:11px;background:#cbd5e1;transition:background .2s;}
+                  .hp-switch .hp-track::after{content:'';position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .2s;}
+                  .hp-switch input:checked + .hp-track{background:var(--danger,#dc2626);}
+                  .hp-switch input:checked + .hp-track::after{transform:translateX(18px);}
+                  .hp-switch input:focus-visible + .hp-track{outline:2px solid var(--primary,#2563eb);outline-offset:2px;}
+                  .hp-switch .hp-state{min-width:52px;font-size:12px;color:#64748b;}
+                  .hp-switch .hp-state::before{content:'가격 표시';}
+                  .hp-switch input:checked ~ .hp-state{color:var(--danger,#dc2626);}
+                  .hp-switch input:checked ~ .hp-state::before{content:'가격 숨김';}
+                  .hp-switch .hp-desc{font-weight:400;font-size:12px;color:#64748b;}
+                </style>
+                <label class="hp-switch">
+                    <span>거래처 파트너 화면 가격</span>
+                    <input type="checkbox" id="h_hidePrice" role="switch">
+                    <span class="hp-track"></span>
+                    <span class="hp-state"></span>
+                    <span class="hp-desc">켜면 파트너 화면에서 금액을 숨기고 수량만 보여 줍니다</span>
                 </label>
             </div>
             <div id="h_outboundGroup" style="grid-column: span 2; border:1px solid #e2e8f0; border-radius:8px; padding:14px 16px; background:#f8fafc;">
