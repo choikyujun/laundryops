@@ -20,12 +20,14 @@
     if (typeof _origOpen === 'function' && !_origOpen._hidePricePatched) {
       window.openHotelModal = async function (hId) {
         await _origOpen.apply(this, arguments);
-        var cb = document.getElementById('h_hidePrice');
+        var cb = document.getElementById('h_hidePrice');          // '숨김' 라디오
+        var cbShow = document.getElementById('h_hidePrice_show'); // '표시' 라디오
         if (!cb) return;
-        cb.checked = false;
+        var setHide = function (v) { cb.checked = !!v; if (cbShow) cbShow.checked = !v; };
+        setHide(false);
         if (hId) {
           var r = await window.mySupabase.from('hotels').select('hide_price').eq('id', hId).maybeSingle();
-          cb.checked = !!(r.data && r.data.hide_price === true);
+          setHide(!!(r.data && r.data.hide_price === true));
         }
       };
       window.openHotelModal._hidePricePatched = true;
