@@ -18,13 +18,21 @@
 
         const { data: priceRow, error: priceErr } = await db
             .from('hotel_item_prices')
-            .select('hotel_id')
+            .select('hotel_id, category_name')
             .eq('id', itemId)
             .single();
 
         if (priceErr || !priceRow) return { error: priceErr };
 
         const hotelId = priceRow.hotel_id;
+
+        // [2026-12-24] 같은 거래처에 이미 같은 이름(자기 자신 제외)이 있으면 막는다.
+        // DB 제약 UNIQUE(hotel_id, name) 과 같은 기준(공백 제거·대소문자 구분 완전 일치). 검사 함수는 consignment-hotel.js.
+        if (typeof window._checkHotelItemNameConflict === 'function') {
+            const dupMsg = await window._checkHotelItemNameConflict(hotelId, newName,
+                { excludeId: itemId, categoryName: priceRow.category_name || '' });
+            if (dupMsg) return { error: { message: dupMsg } };
+        }
 
         const { error: updateErr } = await db
             .from('hotel_item_prices')

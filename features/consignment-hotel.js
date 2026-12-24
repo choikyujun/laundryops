@@ -60,6 +60,13 @@
             return;
         }
 
+        // [2026-12-24] 특수거래처 신규 등록: 공장 기본 단가 복사를 건너뛴다 → 특수 '기본' 카테고리도 생기지 않음.
+        // 원본은 tempDefaultItems 가 비어 있으면 '기본' 생성·복사를 통째로 건너뛴다. 일반거래처는 그대로.
+        const _hTypeVal = document.querySelector('input[name="h_type"]:checked')?.value;
+        const _isNewSpecial = !isEdit && (_hTypeVal === 'special' || document.getElementById('h_contractType')?.value === 'special');
+        const _stashDefaults = _isNewSpecial ? window.tempDefaultItems : null;
+        if (_isNewSpecial) window.tempDefaultItems = [];
+
         const _origCaa = window.callAccountAdmin;
         window.callAccountAdmin = async function (payload) {
             if (payload.action === 'create_hotel' || payload.action === 'update_hotel') {
@@ -73,6 +80,41 @@
             await _origSaveNewHotel();
         } finally {
             window.callAccountAdmin = _origCaa;
+            // 검증 실패·등록 실패로 모달이 그대로 열려 있으면 기본 단가 목록을 되돌려 둔다
+            // (그 사이 유형을 일반으로 바꿔 다시 저장하면 기존처럼 복사되도록).
+            const _modal = document.getElementById('hotelModal');
+            if (_isNewSpecial && _modal && _modal.style.display !== 'none') window.tempDefaultItems = _stashDefaults;
+        }
+    };
+
+    // ── [2026-12-24] loadHotelCategoryList: 품목 0개인 특수 '기본' 카테고리에 × 버튼 표시 ──
+    // 원본은 특수거래처의 '기본'을 태그·선택 목록에서 숨겨 지울 방법이 없다.
+    // 품목이 0개일 때만 태그로 보여 기존 deleteHotelCategory(id) 로 지우게 한다. 품목 있는 '기본'은 계속 숨김.
+    // 선택 목록(hp_cat)에는 넣지 않는다(특수 '기본'에 새 품목을 넣는 길은 열지 않음).
+    const _origLoadHotelCategoryList = window.loadHotelCategoryList;
+    window.loadHotelCategoryList = async function () {
+        await _origLoadHotelCategoryList.apply(this, arguments);
+        try {
+            const hId = window.editingHotelIdForPrice;
+            const tagContainer = document.getElementById('h_category_tags');
+            if (!hId || !tagContainer) return;
+            const { data: hotel } = await window.mySupabase
+                .from('hotels').select('contract_type, hotel_type').eq('id', hId).single();
+            const isSpecial = hotel && (hotel.contract_type === 'special' || hotel.hotel_type === 'special');
+            if (!isSpecial) return;
+            const { data: baseCat } = await window.mySupabase
+                .from('hotel_categories').select('id').eq('hotel_id', hId).eq('name', '기본').eq('price_type', 'special').maybeSingle();
+            if (!baseCat) return;
+            const { count } = await window.mySupabase
+                .from('hotel_item_prices').select('id', { count: 'exact', head: true }).eq('category_id', baseCat.id);
+            if (count !== 0) return; // 품목 있음(또는 개수 확인 실패) → 숨김 유지
+            if (tagContainer.querySelector('[data-empty-base-cat]')) return;
+            tagContainer.insertAdjacentHTML('afterbegin',
+                `<span class="badge" data-empty-base-cat="1" title="품목이 없는 기본 카테고리입니다. 지워도 됩니다." style="background:#f1f5f9; color:#94a3b8; display:inline-flex; align-items:center; padding:4px 8px; border-radius:12px;">
+                    기본(빈 카테고리) <button onclick="deleteHotelCategory('${baseCat.id}')" style="border:none; background:none; color:red; cursor:pointer; margin-left:5px; font-weight:bold;">×</button>
+                </span>`);
+        } catch (e) {
+            console.warn('[consignment-hotel] 빈 기본 카테고리 표시 실패', e);
         }
     };
 
@@ -297,6 +339,29 @@
         }).join('');
     };
 
+    // ── [2026-12-24] 품목명 중복 검사 (DB 제약 UNIQUE(hotel_id, name) 과 같은 기준) ──
+    // name 은 이미 공백 제거된 값. eq 는 대소문자를 구분하는 완전 일치라 DB 충돌 조건과 같다.
+    // opts.categoryId: 품목 추가 — 같은 카테고리의 같은 이름은 허용(가격 수정), 다른 카테고리면 막음.
+    // opts.excludeId : 품목명 변경 — 자기 자신을 뺀 같은 이름 행이 있으면 막음.
+    // 막을 때 안내 문구를, 아니면 null 을 돌려준다. 조회 실패 시엔 막지 않는다(기존 동작 유지).
+    window._checkHotelItemNameConflict = async function (hotelId, name, opts) {
+        opts = opts || {};
+        const { data: rows, error } = await window.mySupabase
+            .from('hotel_item_prices').select('id, category_id, category_name')
+            .eq('hotel_id', hotelId).eq('name', name);
+        if (error || !rows || rows.length === 0) return null;
+        const hit = rows.find(r => {
+            if (opts.excludeId && r.id === opts.excludeId) return false;
+            if (opts.categoryId && r.category_id === opts.categoryId) return false;
+            return true;
+        });
+        if (!hit) return null;
+        const where = hit.category_name || '다른 카테고리';
+        const catName = opts.categoryName || '';
+        const example = catName ? `${name}(${catName.replace(/\(.*\)\s*$/, '').trim() || catName})` : `${name}(2)`;
+        return `'${where}'에 이미 '${name}'가 있습니다. '${example}'처럼 다른 이름으로 입력해 주세요.`;
+    };
+
     // ── addHotelCustomItem override (특수거래처) ─────────────────────
     window.addHotelCustomItem = async function () {
         await window.mySupabase.from('hotel_item_prices').select('category_id, category_name').limit(1);
@@ -317,6 +382,13 @@
         const { data: catData } = await window.mySupabase
             .from('hotel_categories').select('name').eq('id', catId).single();
         const finalCatName = catData ? catData.name : '기본';
+
+        // [2026-12-24] 다른 카테고리에 같은 이름이 있으면 저장하지 않는다.
+        // DB 제약 UNIQUE(hotel_id, name) 은 카테고리를 보지 않아, 그대로 저장하면 기존 행이 이 카테고리로 옮겨진다
+        // (다른 카테고리 가격이 사라지던 원인). 비교는 DB 제약과 똑같이: 공백 제거한 이름, 대소문자 구분 완전 일치.
+        // 같은 카테고리 안의 같은 이름은 지금처럼 가격만 수정.
+        const dupMsg = await window._checkHotelItemNameConflict(hId, name, { categoryId: catId, categoryName: finalCatName });
+        if (dupMsg) { alert(dupMsg); document.getElementById('hp_name').focus(); return; }
 
         const payload = {
             factory_id: String(currentFactoryId),
