@@ -16,13 +16,57 @@
     return platformData.factories[fid];
   }
 
+  // ── [2026-12-30] 슈퍼어드민 '공장 바로가기' 탭: 새로고침해도 그 공장 화면 유지 ──
+  // 저장소: sessionStorage 'saAccessFactoryId' (탭마다 따로, 탭 닫으면 사라짐).
+  // 저장 시점: 바로가기(initApp)가 currentFactoryId 를 정하고 대표 화면을 연 순간에만 → 슈퍼어드민 탭엔 절대 저장 안 됨.
+  // 이 스크립트는 DOMContentLoaded(initApp) 전에 실행되므로, 들어온 바로가기 값을 지금 잡아 둔다(initApp 이 곧 지움).
+  // Chrome 은 window.open 탭에 opener 의 sessionStorage 를 복사하지만, 새 바로가기 값이 있으면 그 값으로 덮어쓴다.
+  var SA_KEY = 'saAccessFactoryId';
+  var _incomingAccessId = null;
+  try { _incomingAccessId = localStorage.getItem('adminAccessFactoryId'); } catch (e) {}
+
+  function getSaFactory() { try { return sessionStorage.getItem(SA_KEY); } catch (e) { return null; } }
+  // 탭 기록(lastTab:adminView)도 함께 지움 — opener 에서 복사돼 온 다른 공장의 탭 기록이 섞이지 않게
+  function clearSaFactory() { try { sessionStorage.removeItem(SA_KEY); sessionStorage.removeItem('lastTab:adminView'); } catch (e) {} }
+
+  if (typeof window.showView === 'function' && !window._srSaShowViewWrapped) {
+    var _origShowViewSa = window.showView;
+    window.showView = function (id) {
+      try {
+        if (id === 'superAdminView' || id === 'staffView' || id === 'hotelView') {
+          clearSaFactory(); // 슈퍼어드민·직원·거래처 화면이 된 탭은 공장 바로가기 탭이 아님
+        } else if (id === 'adminView' && _incomingAccessId &&
+                   typeof currentFactoryId !== 'undefined' && currentFactoryId === _incomingAccessId) {
+          clearSaFactory();
+          sessionStorage.setItem(SA_KEY, currentFactoryId); // 새 바로가기 값 우선(덮어쓰기)
+          _incomingAccessId = null;
+        }
+      } catch (e) {}
+      return _origShowViewSa.apply(this, arguments);
+    };
+    window._srSaShowViewWrapped = true;
+  }
+
+  if (typeof window.logout === 'function' && !window._srSaLogoutWrapped) {
+    var _origLogoutSa = window.logout;
+    window.logout = function () {
+      clearSaFactory();
+      return _origLogoutSa.apply(this, arguments);
+    };
+    window._srSaLogoutWrapped = true;
+  }
+
+  // 마지막 탭 기록: 공장 바로가기 탭은 sessionStorage(탭별)에, 나머지는 기존대로 localStorage.
+  // → 쎄고·앤앤씨 탭을 동시에 열어도 서로의 탭 기록이 섞이지 않고, 실제 대표 로그인의 기록도 건드리지 않음.
+  function tabStore() { return getSaFactory() ? sessionStorage : localStorage; }
+
   // ── 탭 유지: switchTab 래핑으로 마지막 탭을 뷰별로 저장 ──
   if (typeof window.switchTab === 'function' && !window._srSwitchTabWrapped) {
     const _origSwitchTab = window.switchTab;
     window.switchTab = function (el, tabId) {
       try {
         const v = el && el.closest ? el.closest('.view') : null;
-        if (v && v.id && tabId) localStorage.setItem('lastTab:' + v.id, tabId);
+        if (v && v.id && tabId) tabStore().setItem('lastTab:' + v.id, tabId);
       } catch (e) {}
       return _origSwitchTab.apply(this, arguments);
     };
@@ -32,7 +76,7 @@
   // 복원 후 저장된 탭을 '클릭 재생'(onclick 그대로 실행 → 각 탭의 추가 로더까지 정확히 수행)
   function replayTab(viewId) {
     try {
-      const tabId = localStorage.getItem('lastTab:' + viewId);
+      const tabId = tabStore().getItem('lastTab:' + viewId);
       if (!tabId) return;
       const view = document.getElementById(viewId);
       if (!view) return;
@@ -61,11 +105,29 @@
       if (!loginEl || !loginEl.classList.contains('active')) return;
 
       const { data: { session } } = await window.mySupabase.auth.getSession();
-      if (!session || !session.user) return; // 세션 없음 → 로그인 화면 유지
+      if (!session || !session.user) { clearSaFactory(); return; } // 세션 없음 → 로그인 화면 유지
       const meta = session.user.app_metadata || {};
       const role = meta.role; // 'superadmin' | 'factory' | 'staff' | 'hotel'
 
       if (role === 'superadmin') {
+        // 공장 바로가기 탭 새로고침 → 처음 진입과 같은 경로(공장 조회 → currentFactoryId → 대표 화면 → 마지막 탭)
+        const saFid = getSaFactory();
+        if (saFid) {
+          let f = null;
+          try {
+            const r = await window.mySupabase.from('factories').select('id, name').eq('id', saFid).maybeSingle();
+            f = (!r.error && r.data) ? r.data : null;
+          } catch (e) { f = null; }
+          if (f) {
+            currentFactoryId = f.id; // localStorage currentFactoryId 는 건드리지 않음(탭끼리 공유라서)
+            ensureFactory(f.id);
+            if (typeof window.loadGlobalNotice === 'function') window.loadGlobalNotice();
+            showView('adminView', f.name + ' - 대표'); // showView가 loadAdminDashboard 호출
+            replayTab('adminView');
+            return;
+          }
+          clearSaFactory(); // 공장 없음·조회 실패 → 슈퍼어드민 화면으로
+        }
         showView('superAdminView', '플랫폼 총괄 관리자'); // showView가 loadSuperAdminDashboard 호출
         if (typeof window.loadGlobalNotice === 'function') window.loadGlobalNotice();
         replayTab('superAdminView');
